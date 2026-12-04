@@ -375,6 +375,24 @@ IOAccelQcomAdrenoUserClient::methodMapIOSurface (IOExternalMethodArguments *args
     return kIOReturnVMError;
   }
 
+  // Flush any initial CPU zero-fill lines to DRAM before mapping for non-coherent GPU access.
+  {
+    uint8_t                  *va      = nullptr;
+    IOBufferMemoryDescriptor *bufDesc = OSDynamicCast (IOBufferMemoryDescriptor, desc);
+    if (bufDesc != nullptr) {
+      va = reinterpret_cast<uint8_t *> (bufDesc->getBytesNoCopy ());
+    }
+    if (va != nullptr) {
+      Adreno::CleanInvalidateVa ((uint64_t)(uintptr_t)va, alignedSize);
+    } else {
+      IOMemoryMap *kmap = desc->createMappingInTask (kernel_task, 0, kIOMapAnywhere);
+      if (kmap != nullptr) {
+        Adreno::CleanInvalidateVa ((uint64_t)kmap->getVirtualAddress (), alignedSize);
+        kmap->release ();
+      }
+    }
+  }
+
   uint64_t gpuIova = mProvider->smmu ()->allocGpuIova (alignedSize);
   if (gpuIova == 0ULL) {
     desc->complete (kIODirectionInOut);
@@ -580,6 +598,8 @@ IOAccelQcomAdrenoUserClient::methodFlushCache (IOExternalMethodArguments *args)
   uint64_t offset = (args->scalarInputCount >= 2u) ? args->scalarInput[1] : 0ULL;
   uint64_t length = (args->scalarInputCount >= 3u) ? args->scalarInput[2] : 0ULL;
 
+  bool                found = false;
+  IOMemoryDescriptor *desc  = nullptr;
   IOLockLock (mLock);
   for (uint32_t i = 0; i < kMaxClientBuffers; i++) {
     ClientBuffer &b = mBuffers[i];
@@ -591,25 +611,41 @@ IOAccelQcomAdrenoUserClient::methodFlushCache (IOExternalMethodArguments *args)
       if ((length == 0ULL) || ((offset + length) > b.size)) {
         length = b.size - offset;
       }
-      IOBufferMemoryDescriptor *bufDesc = OSDynamicCast (IOBufferMemoryDescriptor, b.desc);
-      if (bufDesc != nullptr) {
-        uint8_t *va = reinterpret_cast<uint8_t *> (bufDesc->getBytesNoCopy ());
-        if (va != nullptr) {
-          Adreno::CleanInvalidateVa ((uint64_t)(uintptr_t)(va + offset), length);
-        }
-      } else if (b.desc != nullptr) {
-        IOMemoryMap *kmap = b.desc->createMappingInTask (kernel_task, 0, kIOMapAnywhere);
-        if (kmap != nullptr) {
-          Adreno::CleanInvalidateVa ((uint64_t)kmap->getVirtualAddress () + offset, length);
-          kmap->release ();
-        }
+      desc = b.desc;
+      if (desc != nullptr) {
+        desc->retain ();
       }
-      IOLockUnlock (mLock);
-      return kIOReturnSuccess;
+      found = true;
+      break;
     }
   }
   IOLockUnlock (mLock);
-  return kIOReturnNotFound;
+  if (!found) {
+    return kIOReturnNotFound;
+  }
+  if (desc == nullptr) {
+    return kIOReturnSuccess;
+  }
+
+  uint8_t                  *va      = nullptr;
+  IOBufferMemoryDescriptor *bufDesc = OSDynamicCast (IOBufferMemoryDescriptor, desc);
+  if (bufDesc != nullptr) {
+    va = reinterpret_cast<uint8_t *> (bufDesc->getBytesNoCopy ());
+  }
+  if (va != nullptr) {
+    Adreno::CleanInvalidateVa ((uint64_t)(uintptr_t)(va + offset), length);
+  } else {
+    IOMemoryMap *kmap = desc->createMappingInTask (kernel_task, 0, kIOMapAnywhere);
+    if (kmap != nullptr) {
+      Adreno::CleanInvalidateVa ((uint64_t)kmap->getVirtualAddress () + offset, length);
+      kmap->release ();
+    } else {
+      IOLog ("IOAccelQcomAdrenoUserClient: flushCache kernel map failed handle=%u len=%llu\n", handle,
+             (unsigned long long)length);
+    }
+  }
+  desc->release ();
+  return kIOReturnSuccess;
 }
 
 IOReturn
