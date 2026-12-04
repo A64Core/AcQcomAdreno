@@ -568,8 +568,6 @@ AcQcomAdreno::programGpuRegistersAndStartSqe ()
   gpuWr64 (Adreno::kRegUcheWriteRangeMax, kUcheTrapBase + 0xFC0ULL);
   gpuWr64 (Adreno::kRegUcheTrapBase, kUcheTrapBase);
   gpuWr64 (Adreno::kRegUcheWriteThruBase, kUcheTrapBase);
-  gpuWr64 (Adreno::kRegUcheGmemRangeMin, 0x00100000ULL);
-  gpuWr64 (Adreno::kRegUcheGmemRangeMax, 0x00100000ULL + kA690GmemBytes - 1ULL);
   gpuWr32 (Adreno::kRegUcheFilterCntl, 0x804u);
   gpuWr32 (Adreno::kRegUcheCacheWays, 0x4u);
 
