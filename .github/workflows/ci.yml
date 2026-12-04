@@ -1,0 +1,16 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: A64Core/.github/.github/workflows/kext-ci.yml@main
+    with:
+      kext_name: AcQcomAdreno
